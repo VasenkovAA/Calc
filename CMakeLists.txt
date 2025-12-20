@@ -8,3 +8,4 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(echo_server src/echo_server.cpp)
 add_executable(calc src/calculator.cpp)
+add_executable(http_calc_server src/http_calc_server.cpp)

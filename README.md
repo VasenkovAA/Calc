@@ -1,10 +1,10 @@
-```markdown
 # Calc
 
 Учебный C++‑проект, демонстрирующий:
 
 - консольный калькулятор с разбором выражений (`+ - * / ( )`);
-- простой HTTP Echo Server на сокетах;
+- HTTP Calculator Server (удалённые вычисления по JSON поверх HTTP);
+- простой HTTP Echo Server на сокетах (артефакт Level 5);
 - сборку с помощью CMake;
 - запуск в Docker;
 - использование VS Code Dev Containers одним и тем же Docker‑образом, как для разработки, так и для «боевого» запуска HTTP‑сервера.
@@ -42,59 +42,128 @@
 
 ---
 
-## 2. HTTP Echo сервер
+## 2. HTTP Calculator Server
+
+Бинарник: `http_calc_server` (или `http_calc_server.exe` на Windows)  
+Файл: `src/http_calc_server.cpp`
+
+Сервер:
+
+- слушает порт **8080** на всех интерфейсах (`0.0.0.0`);
+- принимает HTTP‑запросы (обычно `POST /`) с JSON в теле;
+- умеет:
+  - эхо‑команды: `{ "cmd": "echo" }` → `{ "res": "echo" }`;
+  - вычисление выражения: `{ "exp": "2 + 2 * 3" }` → `{ "res": 8 }`;
+- в случае ошибок возвращает HTTP 400 с JSON `{ "error": "описание ошибки" }`.
+
+### 2.1. Протокол
+
+- URL: `http://<host>:8080/`
+- Метод: `POST`
+- Заголовки: рекомендуемый `Content-Type: application/json`
+- Тело: JSON‑объект одного из видов:
+
+1) Эхо‑команда:
+
+```json
+{ "cmd": "echo" }
+```
+
+Ответ:
+
+```json
+{ "res": "echo" }
+```
+
+2) Выражение:
+
+```json
+{ "exp": "2 + 2 * 3" }
+```
+
+Ответ:
+
+```json
+{ "res": 8 }
+```
+
+Выражения разбираются тем же парсером, что и в консольном калькуляторе (`+ - * / ( )`, унарный `+`/`-`, вещественные числа).
+
+### 2.2. Примеры запросов (curl)
+
+Эхо:
+
+```bash
+curl -v http://localhost:8080/ \
+  -H "Content-Type: application/json" \
+  -d '{ "cmd": "echo" }'
+```
+
+Ответ:
+
+```json
+{ "res": "echo" }
+```
+
+Вычисление:
+
+```bash
+curl -v http://localhost:8080/ \
+  -H "Content-Type: application/json" \
+  -d '{ "exp": "(1 + 2) * 3 - 4 / 2" }'
+```
+
+Ответ:
+
+```json
+{ "res": 7 }
+```
+
+Ошибка (деление на ноль):
+
+```bash
+curl -v http://localhost:8080/ \
+  -H "Content-Type: application/json" \
+  -d '{ "exp": "2 / 0" }'
+```
+
+Ответ (код 400):
+
+```json
+{ "error": "Деление на ноль" }
+```
+
+---
+
+## 3. HTTP Echo сервер (Level 5)
 
 Бинарник: `echo_server` (или `echo_server.exe` на Windows)  
 Файл: `src/echo_server.cpp`
 
 Сервер:
 
-- слушает порт **8080** на всех интерфейсах (`0.0.0.0`);
+- слушает порт **8080** на `0.0.0.0`;
 - принимает HTTP‑запрос;
-- возвращает ответ `200 OK`, где в теле содержит текст полученного HTTP‑запроса.
+- возвращает ответ `200 OK`, где в теле содержит текст полученного HTTP‑запроса (сырое эхо).
 
-Пример запроса:
-
-```bash
-curl -v http://localhost:8080/ -X POST -d "Hello from curl"
-```
-
-Пример тела ответа:
-
-```text
-Echoed request:
-
-POST / HTTP/1.1
-Host: localhost:8080
-User-Agent: curl/...
-Accept: */*
-Content-Length: 16
-Content-Type: application/x-www-form-urlencoded
-
-Hello from curl
-```
-
-Можно также использовать Postman:
-
-- Method: `POST`
-- URL: `http://localhost:8080/`
-- Body → raw → Text → любой текст → `Send`.
+Используется как тренировочный пример и для сравнения с `http_calc_server`.
 
 ---
 
-## 3. Структура проекта
+## 4. Структура проекта
 
 - `src/calculator.cpp` — интерактивный консольный калькулятор.
+- `src/http_calc_server.cpp` — HTTP Calculator Server (удалённые вычисления).
 - `src/echo_server.cpp` — HTTP Echo сервер.
-- `CMakeLists.txt` — конфигурация сборки с помощью CMake, собирает два бинарника: `calc` и `echo_server`.
+- `CMakeLists.txt` — конфигурация сборки с помощью CMake, собирает три бинарника: `calc`, `http_calc_server`, `echo_server`.
 - `.devcontainer/`:
-  - `Dockerfile` — общий Docker‑образ для разработки и запуска HTTP‑сервера.
+  - `Dockerfile` — общий Docker‑образ для разработки и запуска HTTP Calculator Server.
   - `devcontainer.json` — конфигурация VS Code Dev Containers.
 - `.gitignore`, `.dockerignore` — списки исключений для Git и Docker.
 
 ---
 
-## 4. Требования (для сборки без Docker/Dev Container)
+## 5. Требования (для сборки без Docker/Dev Container)
 
 Для сборки проекта на хост‑системе необходимо:
 
@@ -111,9 +180,9 @@ Hello from curl
 
 ---
 
-## 5. Сборка и запуск без Docker
+## 6. Сборка и запуск без Docker
 
-### 5.1. Linux / macOS
+### 6.1. Linux / macOS
 
 ```bash
 # Клонируем репозиторий
@@ -123,7 +192,7 @@ cd Calc
 # Конфигурируем проект (out-of-source сборка в папку build)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
-# Собираем все цели (calc и echo_server)
+# Собираем все цели (calc, http_calc_server, echo_server)
 cmake --build build
 ```
 
@@ -133,21 +202,29 @@ cmake --build build
 ./build/calc
 ```
 
-Запуск HTTP Echo сервера:
+Запуск HTTP Calculator Server:
 
 ```bash
-./build/echo_server
+./build/http_calc_server
 ```
 
 Проверка сервера:
 
 ```bash
-curl -v http://localhost:8080/ -X POST -d "Hello from host"
+curl -v http://localhost:8080/ \
+  -H "Content-Type: application/json" \
+  -d '{ "exp": "2 + 2" }'
+```
+
+(Опционально) запуск HTTP Echo сервера:
+
+```bash
+./build/echo_server
 ```
 
 ---
 
-### 5.2. Windows (PowerShell / cmd)
+### 6.2. Windows (PowerShell / cmd)
 
 ```powershell
 git clone git@github.com:VasenkovAA/Calc.git
@@ -166,66 +243,96 @@ cmake --build build --config Release
 .\build\Release\calc.exe
 ```
 
-Запуск HTTP Echo сервера:
+Запуск HTTP Calculator Server:
 
 ```powershell
-.\build\Release\echo_server.exe
+.\build\Release\http_calc_server.exe
 ```
 
 Проверка сервера (PowerShell):
 
 ```powershell
-curl -v http://localhost:8080/ -Method POST -Body "Hello from Windows"
+curl -v http://localhost:8080/ `
+  -H "Content-Type: application/json" `
+  -Method POST `
+  -Body '{ "exp": "2 + 2" }'
 ```
 
-(или через Postman по адресу `http://localhost:8080/`.)
+(Опционально) запуск HTTP Echo сервера:
+
+```powershell
+.\build\Release\echo_server.exe
+```
 
 ---
 
-## 6. Запуск в Docker (общий контейнер для разработки и продакшена)
+## 7. Запуск в Docker (общий контейнер для разработки и продакшена)
 
 Для Docker используется один и тот же Dockerfile из папки `.devcontainer/`.  
 Образ:
 
-- в «боевом» режиме — сразу запускает `echo_server`;
+- в «боевом» режиме — запускает `http_calc_server`;
 - в режиме Dev Container — служит полноценным окружением разработки (CMake, gcc/g++, gdb, valgrind и т.д.).
 
-### 6.1. Сборка Docker‑образа
+### 7.1. Сборка Docker‑образа
 
 Из корня проекта:
 
 ```bash
-docker build -f .devcontainer/Dockerfile -t calc-echo .
+docker build -f .devcontainer/Dockerfile -t http-calc .
 ```
 
-### 6.2. Запуск контейнера как HTTP Echo сервера
+(В Dockerfile должна быть сборка цели `http_calc_server` и `CMD ["./build/http_calc_server"]`.)
+
+### 7.2. Запуск контейнера как HTTP Calculator Server
 
 ```bash
-docker run --rm -p 8080:8080 calc-echo
+docker run --rm -p 8080:8080 http-calc
 ```
 
-Контейнер автоматически запустит `echo_server` и будет слушать порт 8080.
+Контейнер автоматически запустит `http_calc_server` и будет слушать порт 8080.
 
 Проверка с хоста:
 
 ```bash
-curl -v http://localhost:8080/ -X POST -d "Hello from Docker"
+curl -v http://localhost:8080/ \
+  -H "Content-Type: application/json" \
+  -d '{ "exp": "2 + 2 * 3" }'
 ```
 
-> Образ по умолчанию ориентирован на запуск HTTP Echo сервера.  
-> Для работы с калькулятором в контейнере удобнее использовать Dev Container (см. ниже) или переопределить команду:
+Ответ:
+
+```json
+{ "res": 8 }
+```
+
+Эхо‑запрос:
 
 ```bash
-docker run -it --rm calc-echo /bin/bash
+curl -v http://localhost:8080/ \
+  -H "Content-Type: application/json" \
+  -d '{ "cmd": "echo" }'
+```
+
+Ответ:
+
+```json
+{ "res": "echo" }
+```
+
+> Для интерактивной разработки внутри контейнера можно переопределить команду запуска:
+
+```bash
+docker run -it --rm http-calc /bin/bash
 # внутри контейнера:
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target calc
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
 ./build/calc
 ```
 
 ---
 
-## 7. Запуск внутри Dev Container (VS Code)
+## 8. Запуск внутри Dev Container (VS Code)
 
 Dev Container использует тот же Dockerfile, что и «боевой» контейнер.
 
@@ -247,15 +354,17 @@ Dev Container использует тот же Dockerfile, что и «боев�
    ./build/calc
    ```
 
-7. При необходимости запустите HTTP Echo сервер:
+7. Запустите HTTP Calculator Server:
 
    ```bash
-   ./build/echo_server
+   ./build/http_calc_server
    ```
 
 8. С хоста (порт 8080 проброшен через настройки Dev Container) можно проверить сервер:
 
    ```bash
-   curl -v http://localhost:8080/ -X POST -d "Hello from Dev Container"
+   curl -v http://localhost:8080/ \
+     -H "Content-Type: application/json" \
+     -d '{ "cmd": "echo" }'
    ```
 
