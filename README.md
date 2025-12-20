@@ -1,4 +1,3 @@
-```markdown
 # Calc — HTTP Calculator Server & CLI Client
 
 Этот `README` описывает только новый функционал уровней **Level 7–8**:
