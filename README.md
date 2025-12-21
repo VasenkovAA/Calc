@@ -96,7 +96,7 @@ https://github.com/VasenkovAA/Calc/tree/level_7
 ### Сборка (Linux / macOS)
 
 ```bash
-git clone git@github.com:TEMP/Calc.git
+git clone git@github.com:VasenkovAA/Calc.git
 cd Calc
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -593,4 +593,4 @@ shell видит это как две команды:
 
 находится в ветке `level_7`:
 
-👉 https://github.com/TEMP/Calc/tree/level_7
+👉 https://github.com/VasenkovAA/Calc/tree/level_7
