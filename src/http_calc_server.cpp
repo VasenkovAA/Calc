@@ -12,13 +12,15 @@
 #include <string>
 #include <unordered_map>
 
-// ======================== Глобальное состояние ========================
+// ======================== Глобальное состояние и сессии ========================
 
 struct CalcState {
     std::unordered_map<std::string, double> vars;
 };
 
-static CalcState g_state;
+static CalcState g_defaultState;
+
+static std::unordered_map<std::string, CalcState> g_sessions;
 
 // ======================== Вспомогательные функции ========================
 
@@ -93,7 +95,7 @@ public:
 
         skipSpaces();
         if (pos != s.size()) {
-            throw std::runtime_error("Лишние символы в конце выражения");
+            throw std::runtime_error("Ожидался символ ';' или конец ввода");
         }
 
         return res;
@@ -303,6 +305,10 @@ struct ParsedRequest {
     RequestType type = RequestType::Unknown;
     std::string cmd;
     std::string expression;
+
+    bool hasUser = false;
+    std::string user;
+
     std::string error;
 };
 
@@ -316,7 +322,14 @@ ParsedRequest parseRequestJson(const std::string& bodyRaw) {
 
     std::string cmdVal;
     std::string expVal;
+    std::string userVal;
     std::string err;
+
+    bool hasUser = findJsonStringField(body, "user", userVal, err);
+    if (!err.empty()) {
+        req.error = err;
+        return req;
+    }
 
     bool hasCmd = findJsonStringField(body, "cmd", cmdVal, err);
     if (!err.empty()) {
@@ -340,6 +353,11 @@ ParsedRequest parseRequestJson(const std::string& bodyRaw) {
         return req;
     }
 
+    if (hasUser) {
+        req.hasUser = true;
+        req.user = userVal;
+    }
+
     if (hasCmd) {
         req.type = RequestType::Cmd;
         req.cmd = cmdVal;
@@ -349,6 +367,13 @@ ParsedRequest parseRequestJson(const std::string& bodyRaw) {
     }
 
     return req;
+}
+
+CalcState& getSession(const ParsedRequest& req) {
+    if (req.hasUser) {
+        return g_sessions[req.user];
+    }
+    return g_defaultState;
 }
 
 // ======================== Формирование HTTP-ответов ========================
@@ -500,15 +525,17 @@ int main() {
             statusCode = 400;
             jsonResponse = makeErrorResponse(parsed.error);
         } else if (parsed.type == RequestType::Cmd) {
+            CalcState& st = getSession(parsed);
             if (parsed.cmd == "clean") {
-                g_state.vars.clear();
+                st.vars.clear();
                 jsonResponse = makeEmptyResponse();
             } else {
                 jsonResponse = makeSuccessCmdResponse(parsed.cmd);
             }
         } else if (parsed.type == RequestType::Exp) {
             try {
-                Parser p(parsed.expression, g_state);
+                CalcState& st = getSession(parsed);
+                Parser p(parsed.expression, st);
                 Parser::Result r = p.parse();
                 if (r.hasValue) {
                     jsonResponse = makeSuccessExpResponse(r.value);

@@ -36,17 +36,22 @@ std::string escapeJsonString(const std::string& in) {
 void printUsage(const char* prog) {
     std::cerr
         << "Usage:\n"
-        << "  " << prog << " -c <text>         # echo via HTTP Calculator Server\n"
-        << "  " << prog << " -e <expr ...>     # evaluate expression via HTTP Calculator Server\n\n"
+        << "  " << prog << " -c <text>\n"
+        << "  " << prog << " -e <expr ...>\n"
+        << "  " << prog << " -u <user> -c <text>\n"
+        << "  " << prog << " -u <user> -e <expr ...>\n\n"
         << "Examples:\n"
         << "  " << prog << " -c echo\n"
-        << "  " << prog << " -e 2 + 2\n";
+        << "  " << prog << " -e 2 + 2\n"
+        << "  " << prog << " -u student -e \"pi=3.14\"\n"
+        << "  " << prog << " -u student -c clean\n";
 }
 
 struct Options {
     bool isCmd = false;
     bool isExp = false;
     std::string payload;
+    std::string user;
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -56,7 +61,21 @@ Options parseArgs(int argc, char** argv) {
         throw std::runtime_error("Недостаточно аргументов");
     }
 
-    std::string flag = argv[1];
+    int idx = 1;
+
+    std::string firstFlag = argv[idx];
+    if (firstFlag == "-u" || firstFlag == "--user") {
+        if (argc < 5) {
+            throw std::runtime_error("Ожидалось: -u <user> -e|-c <...>");
+        }
+        opt.user = argv[idx + 1];
+        idx += 2;
+        if (idx >= argc) {
+            throw std::runtime_error("Ожидался флаг -c или -e после -u <user>");
+        }
+    }
+
+    std::string flag = argv[idx];
     if (flag == "-c" || flag == "--cmd") {
         opt.isCmd = true;
     } else if (flag == "-e" || flag == "--exp") {
@@ -65,29 +84,42 @@ Options parseArgs(int argc, char** argv) {
         throw std::runtime_error("Неизвестный флаг: " + flag);
     }
 
+    int payloadStart = idx + 1;
+    if (payloadStart >= argc) {
+        throw std::runtime_error("Не указано значение после флага " + flag);
+    }
+
     std::ostringstream payload;
-    for (int i = 2; i < argc; ++i) {
-        if (i > 2) payload << ' ';
+    for (int i = payloadStart; i < argc; ++i) {
+        if (i > payloadStart) payload << ' ';
         payload << argv[i];
     }
     opt.payload = payload.str();
-
-    if (opt.payload.empty()) {
-        throw std::runtime_error("Не указано значение после флага " + flag);
-    }
 
     return opt;
 }
 
 std::string buildJsonBody(const Options& opt) {
     std::ostringstream oss;
+    oss << "{ ";
+
+    bool first = true;
+    if (!opt.user.empty()) {
+        oss << "\"user\": \"" << escapeJsonString(opt.user) << "\"";
+        first = false;
+    }
+
     if (opt.isCmd) {
-        oss << "{ \"cmd\": \"" << escapeJsonString(opt.payload) << "\" }";
+        if (!first) oss << ", ";
+        oss << "\"cmd\": \"" << escapeJsonString(opt.payload) << "\"";
     } else if (opt.isExp) {
-        oss << "{ \"exp\": \"" << escapeJsonString(opt.payload) << "\" }";
+        if (!first) oss << ", ";
+        oss << "\"exp\": \"" << escapeJsonString(opt.payload) << "\"";
     } else {
         throw std::runtime_error("Ни один из режимов (-c/-e) не выбран");
     }
+
+    oss << " }";
     return oss.str();
 }
 
