@@ -62,8 +62,8 @@ CLI‑клиент обращается к серверу `127.0.0.1:8080`. Пе
 Формат вызова:
 
 ```bash
-./build/calc [-u user] -c <text>
-./build/calc [-u user] -e <expr ...>
+./build/calc_cli [-u user] -c <text>
+./build/calc_cli [-u user] -e <expr ...>
 ```
 
 - `-c, --cmd` — отправить команду (`cmd`)
@@ -74,20 +74,20 @@ CLI‑клиент обращается к серверу `127.0.0.1:8080`. Пе
 
 ```bash
 # echo-команда
-./build/calc -c echo
+./build/calc_cli -c echo
 # => echo
 
 # выражение
-./build/calc -e "2 + 2"
+./build/calc_cli -e "2 + 2"
 # => 4
 
 # переменные и сессии
-./build/calc -u student -e "pi=3.14"
-./build/calc -u student -e "2 * pi * 3"
+./build/calc_cli -u student -e "pi=3.14"
+./build/calc_cli -u student -e "2 * pi * 3"
 # => 18.84
 
 # очистка состояния сессии
-./build/calc -u student -c clean
+./build/calc_cli -u student -c clean
 ```
 
 ---
