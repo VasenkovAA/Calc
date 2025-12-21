@@ -1,0 +1,52 @@
+name: C++ CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ make
+
+      - name: Configure CMake
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release -- -j2
+
+      - name: Run unit tests (ctest)
+        working-directory: build
+        run: ctest --output-on-failure
+
+      - name: Integration test (server + CLI)
+        working-directory: build
+        run: |
+          set -e
+          ./http_calc_server &
+          SERVER_PID=$!
+
+          # Дадим серверу подняться
+          sleep 1
+
+          OUT=$(./calc_cli -e "2+2")
+          echo "CLI output: $OUT"
+
+          # Останавливаем сервер
+          kill $SERVER_PID
+          wait $SERVER_PID || true
+
+          if [ "$OUT" != "4" ]; then
+            echo "Expected '4' from CLI, got '$OUT'"
+            exit 1
+          fi
