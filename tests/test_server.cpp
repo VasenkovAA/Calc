@@ -4,7 +4,6 @@
 #include <stdexcept>
 #include <cmath>
 
-// Подключаем код сервера, но переименовываем main
 #define main http_server_program_main
 #include "http_calc_server.cpp"
 #undef main
@@ -221,24 +220,24 @@ bool test_Parser_empty_expression() {
 // -------------------- Тесты getSession --------------------
 
 bool test_getSession_default_and_user() {
-    ParsedRequest r1;  // hasUser=false
+    ParsedRequest r1;
     CalcState& s1 = getSession(r1);
     CalcState& s2 = getSession(r1);
-    ASSERT_TRUE(&s1 == &s2); // default сессия одна и та же
+    ASSERT_TRUE(&s1 == &s2);
 
     ParsedRequest ru;
     ru.hasUser = true;
     ru.user = "alice";
     CalcState& su1 = getSession(ru);
     CalcState& su2 = getSession(ru);
-    ASSERT_TRUE(&su1 == &su2); // одна и та же сессия пользователя
+    ASSERT_TRUE(&su1 == &su2);
 
     ParsedRequest ru2;
     ru2.hasUser = true;
     ru2.user = "bob";
     CalcState& sb = getSession(ru2);
 
-    ASSERT_TRUE(&sb != &su1); // другая сессия для другого пользователя
+    ASSERT_TRUE(&sb != &su1);
     return true;
 }
 

@@ -4,8 +4,6 @@
 #include <stdexcept>
 #include <cmath>
 
-// Подключаем код клиента, но переименовываем main,
-// чтобы он не конфликтовал с тестовым main.
 #define main cli_client_program_main
 #include "cli_client.cpp"
 #undef main
@@ -55,7 +53,6 @@ bool expectThrowContains(const std::string& substr, F&& f) {
     }
 }
 
-// Вспомогательная функция для удобного вызова parseArgs
 Options runParse(const std::vector<std::string>& args) {
     std::vector<char*> argv;
     argv.reserve(args.size());
@@ -142,14 +139,12 @@ bool test_buildHttpRequest_has_headers_and_body() {
     std::string body = req.substr(pos + 4);
     ASSERT_EQ_STR(jsonBody, body);
 
-    // Проверяем Content-Length
     std::size_t clPos = req.find("Content-Length:");
     ASSERT_TRUE(clPos != std::string::npos);
     std::size_t endLine = req.find("\r\n", clPos);
     std::string clLine = req.substr(clPos, endLine - clPos);
     std::size_t colonPos = clLine.find(':');
     std::string lenStr = clLine.substr(colonPos + 1);
-    // trim пробелы
     lenStr.erase(0, lenStr.find_first_not_of(' '));
     ASSERT_TRUE(std::stoul(lenStr) == jsonBody.size());
 
