@@ -27,16 +27,4 @@ RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-${GCC_VERSION} 1
 ENV CC=gcc
 ENV CXX=g++
 
-# Папка внутри контейнера, куда будет копироваться код
 WORKDIR /app
-
-# ---- Блок для "продакшен"-использования ----
-# При обычной docker-сборке код копируем в образ и сразу собираем сервер
-COPY . .
-RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build build --target echo_server
-
-EXPOSE 8080
-
-# При обычном docker run контейнер будет стартовать как HTTP Echo Server
-CMD ["./build/echo_server"]
