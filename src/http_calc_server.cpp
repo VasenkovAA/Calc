@@ -5,24 +5,21 @@
 
 #include <cctype>
 #include <cmath>
+#include <csignal>
 #include <cstring>
 #include <iostream>
+#include <locale>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
-
-// ======================== Глобальное состояние и сессии ========================
 
 struct CalcState {
     std::unordered_map<std::string, double> vars;
 };
 
 static CalcState g_defaultState;
-
 static std::unordered_map<std::string, CalcState> g_sessions;
-
-// ======================== Вспомогательные функции ========================
 
 std::string trim(const std::string& s) {
     std::size_t start = 0;
@@ -54,7 +51,43 @@ std::string escapeJsonString(const std::string& in) {
     return out;
 }
 
-// ======================== Парсер выражений ========================
+bool parseJsonStringValue(const std::string& text,
+                          std::size_t startQuotePos,
+                          std::size_t& endPos,
+                          std::string& value) {
+    if (startQuotePos >= text.size() || text[startQuotePos] != '"') {
+        return false;
+    }
+    std::size_t i = startQuotePos + 1;
+    bool escape = false;
+    value.clear();
+
+    for (; i < text.size(); ++i) {
+        char ch = text[i];
+        if (escape) {
+            switch (ch) {
+                case '"':  value.push_back('"');  break;
+                case '\\': value.push_back('\\'); break;
+                case 'n':  value.push_back('\n'); break;
+                case 'r':  value.push_back('\r'); break;
+                case 't':  value.push_back('\t'); break;
+                default:   value.push_back(ch);   break;
+            }
+            escape = false;
+        } else {
+            if (ch == '\\') {
+                escape = true;
+            } else if (ch == '"') {
+                endPos = i;
+                return true;
+            } else {
+                value.push_back(ch);
+            }
+        }
+    }
+
+    return false;
+}
 
 class Parser {
 public:
@@ -135,7 +168,7 @@ private:
             std::string name = parseIdentifier();
             skipSpaces();
             if (peek() == '=') {
-                get(); // '='
+                get();
                 double value = parseExpression();
                 state.vars[name] = value;
                 return StatementResult{false, 0.0};
@@ -153,7 +186,7 @@ private:
             skipSpaces();
             char op = peek();
             if (op == '+' || op == '-') {
-                get(); // op
+                get();
                 double rhs = parseTerm();
                 if (op == '+') value += rhs;
                 else value -= rhs;
@@ -170,7 +203,7 @@ private:
             skipSpaces();
             char op = peek();
             if (op == '*' || op == '/') {
-                get(); // op
+                get();
                 double rhs = parseFactor();
                 if (op == '*') {
                     value *= rhs;
@@ -262,16 +295,15 @@ private:
     }
 };
 
-// ======================== Минимальный JSON-парсер ========================
-
 bool findJsonStringField(const std::string& body,
                          const std::string& key,
                          std::string& value,
                          std::string& error) {
+    error.clear();
     std::string pattern = "\"" + key + "\"";
     std::size_t keyPos = body.find(pattern);
     if (keyPos == std::string::npos) {
-        return false; // поля нет
+        return false;
     }
 
     std::size_t colonPos = body.find(':', keyPos + pattern.size());
@@ -280,18 +312,21 @@ bool findJsonStringField(const std::string& body,
         return false;
     }
 
-    std::size_t startQuote = body.find('"', colonPos);
-    if (startQuote == std::string::npos) {
+    std::size_t i = colonPos + 1;
+    while (i < body.size() && std::isspace(static_cast<unsigned char>(body[i]))) {
+        ++i;
+    }
+    if (i >= body.size() || body[i] != '"') {
         error = "Некорректный JSON: ожидается '\"' в значении ключа \"" + key + "\"";
         return false;
     }
-    std::size_t endQuote = body.find('"', startQuote + 1);
-    if (endQuote == std::string::npos) {
+
+    std::size_t endPos = 0;
+    if (!parseJsonStringValue(body, i, endPos, value)) {
         error = "Некорректный JSON: незакрытая строка значения для \"" + key + "\"";
         return false;
     }
 
-    value = body.substr(startQuote + 1, endQuote - startQuote - 1);
     return true;
 }
 
@@ -305,10 +340,8 @@ struct ParsedRequest {
     RequestType type = RequestType::Unknown;
     std::string cmd;
     std::string expression;
-
     bool hasUser = false;
     std::string user;
-
     std::string error;
 };
 
@@ -325,18 +358,21 @@ ParsedRequest parseRequestJson(const std::string& bodyRaw) {
     std::string userVal;
     std::string err;
 
+    err.clear();
     bool hasUser = findJsonStringField(body, "user", userVal, err);
     if (!err.empty()) {
         req.error = err;
         return req;
     }
 
+    err.clear();
     bool hasCmd = findJsonStringField(body, "cmd", cmdVal, err);
     if (!err.empty()) {
         req.error = err;
         return req;
     }
 
+    err.clear();
     bool hasExp = findJsonStringField(body, "exp", expVal, err);
     if (!err.empty()) {
         req.error = err;
@@ -371,12 +407,13 @@ ParsedRequest parseRequestJson(const std::string& bodyRaw) {
 
 CalcState& getSession(const ParsedRequest& req) {
     if (req.hasUser) {
+        if (g_sessions.size() > 1000) {
+            g_sessions.clear();
+        }
         return g_sessions[req.user];
     }
     return g_defaultState;
 }
-
-// ======================== Формирование HTTP-ответов ========================
 
 std::string buildHttpResponse(int statusCode, const std::string& body) {
     std::string statusText;
@@ -404,6 +441,7 @@ std::string makeSuccessCmdResponse(const std::string& cmd) {
 
 std::string makeSuccessExpResponse(double value) {
     std::ostringstream tmp;
+    tmp.imbue(std::locale::classic());
     tmp.setf(std::ios::fixed);
     tmp.precision(15);
     tmp << value;
@@ -434,13 +472,13 @@ std::string makeErrorResponse(const std::string& msg) {
     return oss.str();
 }
 
-// ======================== HTTP Calculator Server ========================
-
 constexpr int PORT = 8080;
 constexpr int BACKLOG = 10;
-constexpr size_t BUF_SIZE = 4096;
+constexpr std::size_t BUF_SIZE = 4096;
 
 int main() {
+    std::signal(SIGPIPE, SIG_IGN);
+
     int server_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd == -1) {
         perror("socket");
@@ -490,24 +528,67 @@ int main() {
 
         std::string request;
         char buffer[BUF_SIZE];
-        ssize_t bytes_read;
+        bool headersDone = false;
+        std::size_t headerEnd = std::string::npos;
+        std::size_t contentLength = 0;
 
-        while ((bytes_read = recv(client_fd, buffer,
-                                  sizeof(buffer), 0)) > 0) {
-            request.append(buffer, buffer + bytes_read);
-            if (bytes_read < static_cast<ssize_t>(sizeof(buffer))) {
+        while (true) {
+            ssize_t bytes_read = recv(client_fd, buffer,
+                                      sizeof(buffer), 0);
+            if (bytes_read < 0) {
+                perror("recv");
                 break;
+            }
+            if (bytes_read == 0) {
+                break;
+            }
+
+            request.append(buffer, buffer + bytes_read);
+
+            if (!headersDone) {
+                std::size_t pos = request.find("\r\n\r\n");
+                if (pos != std::string::npos) {
+                    headersDone = true;
+                    headerEnd = pos;
+                    std::string headers = request.substr(0, headerEnd);
+
+                    contentLength = 0;
+                    std::size_t clPos = headers.find("Content-Length:");
+                    if (clPos != std::string::npos) {
+                        clPos += std::strlen("Content-Length:");
+                        while (clPos < headers.size() &&
+                               std::isspace(static_cast<unsigned char>(headers[clPos]))) {
+                            ++clPos;
+                        }
+                        std::size_t start = clPos;
+                        while (clPos < headers.size() &&
+                               std::isdigit(static_cast<unsigned char>(headers[clPos]))) {
+                            ++clPos;
+                        }
+                        if (start < clPos) {
+                            try {
+                                contentLength = static_cast<std::size_t>(
+                                    std::stoul(headers.substr(start, clPos - start)));
+                            } catch (...) {
+                                contentLength = 0;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (headersDone) {
+                std::size_t bodySize = 0;
+                if (request.size() >= headerEnd + 4) {
+                    bodySize = request.size() - (headerEnd + 4);
+                }
+                if (bodySize >= contentLength) {
+                    break;
+                }
             }
         }
 
-        if (bytes_read < 0) {
-            perror("recv");
-            close(client_fd);
-            continue;
-        }
-
-        std::size_t headerEnd = request.find("\r\n\r\n");
-        if (headerEnd == std::string::npos) {
+        if (!headersDone || headerEnd == std::string::npos) {
             std::string body = makeErrorResponse("Некорректный HTTP-запрос");
             std::string resp = buildHttpResponse(400, body);
             send(client_fd, resp.data(), resp.size(), 0);
@@ -515,7 +596,7 @@ int main() {
             continue;
         }
 
-        std::string body = request.substr(headerEnd + 4);
+        std::string body = request.substr(headerEnd + 4, contentLength);
 
         ParsedRequest parsed = parseRequestJson(body);
         int statusCode = 200;
