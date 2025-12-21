@@ -15,7 +15,8 @@ constexpr const char* DEFAULT_HOST = "127.0.0.1";
 constexpr int DEFAULT_PORT = 8080;
 constexpr size_t BUF_SIZE = 4096;
 
-// Экранирование строк для JSON
+// ======================== Вспомогательные функции ========================
+
 std::string escapeJsonString(const std::string& in) {
     std::string out;
     out.reserve(in.size() + 8);
@@ -45,7 +46,7 @@ void printUsage(const char* prog) {
 struct Options {
     bool isCmd = false;
     bool isExp = false;
-    std::string payload; // либо текст для echo, либо выражение
+    std::string payload;
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -64,7 +65,6 @@ Options parseArgs(int argc, char** argv) {
         throw std::runtime_error("Неизвестный флаг: " + flag);
     }
 
-    // Собираем всё, что после флага, в одну строку (с пробелами)
     std::ostringstream payload;
     for (int i = 2; i < argc; ++i) {
         if (i > 2) payload << ' ';
@@ -125,7 +125,6 @@ std::string sendHttpRequest(const std::string& request) {
         throw std::runtime_error(std::string("connect failed: ") + std::strerror(err));
     }
 
-    // Отправляем весь запрос
     ssize_t total_sent = 0;
     const char* data = request.data();
     const ssize_t total_size = static_cast<ssize_t>(request.size());
@@ -139,7 +138,6 @@ std::string sendHttpRequest(const std::string& request) {
         total_sent += sent;
     }
 
-    // Читаем весь ответ
     std::string response;
     char buffer[BUF_SIZE];
     ssize_t bytes_read;
@@ -156,9 +154,8 @@ std::string sendHttpRequest(const std::string& request) {
     return response;
 }
 
-// --- Очень простой разбор JSON-ответа ---
+// ======================== Простейший разбор JSON-ответа ========================
 
-// Ищем строковое поле "key": "value"
 bool findJsonStringField(const std::string& body,
                          const std::string& key,
                          std::string& value) {
@@ -186,7 +183,6 @@ bool findJsonStringField(const std::string& body,
     return true;
 }
 
-// Ищем поле "res", которое может быть строкой или числом
 bool findJsonRes(const std::string& body, std::string& value, bool& isString) {
     std::string pattern = "\"res\"";
     std::size_t keyPos = body.find(pattern);
@@ -206,7 +202,6 @@ bool findJsonRes(const std::string& body, std::string& value, bool& isString) {
     if (i >= body.size()) return false;
 
     if (body[i] == '"') {
-        // Строковое значение
         isString = true;
         std::size_t startQuote = i + 1;
         std::size_t endQuote = body.find('"', startQuote);
@@ -214,7 +209,6 @@ bool findJsonRes(const std::string& body, std::string& value, bool& isString) {
         value = body.substr(startQuote, endQuote - startQuote);
         return true;
     } else {
-        // Числовое (или иное нестроковое) значение — читаем до пробела, запятой или '}'
         isString = false;
         std::size_t start = i;
         std::size_t j = start;
@@ -229,6 +223,8 @@ bool findJsonRes(const std::string& body, std::string& value, bool& isString) {
     }
 }
 
+// ============================== main ==============================
+
 int main(int argc, char** argv) {
     try {
         Options opt = parseArgs(argc, argv);
@@ -236,29 +232,25 @@ int main(int argc, char** argv) {
         std::string httpReq = buildHttpRequest(jsonBody);
         std::string httpResp = sendHttpRequest(httpReq);
 
-        // Отделяем заголовки HTTP от тела
         std::size_t headerEnd = httpResp.find("\r\n\r\n");
         if (headerEnd == std::string::npos) {
             throw std::runtime_error("Некорректный HTTP-ответ (нет разделителя заголовков и тела)");
         }
         std::string body = httpResp.substr(headerEnd + 4);
 
-        // Сначала проверяем наличие поля "error"
         std::string errorMsg;
-        if (findJsonStringField(body, "error", errorMsg)) {
-            std::cerr << errorMsg << "\n";
+        if (findJsonStringField(body, "err", errorMsg) ||
+            findJsonStringField(body, "error", errorMsg)) {
+            std::cerr << "error: " << errorMsg << "\n";
             return 1;
         }
 
-        // Пытаемся достать "res"
         std::string resValue;
         bool isString = false;
-        if (!findJsonRes(body, resValue, isString)) {
-            throw std::runtime_error("Не удалось найти поле \"res\" или \"error\" в ответе сервера");
+        if (findJsonRes(body, resValue, isString)) {
+            std::cout << resValue << "\n";
+            return 0;
         }
-
-        // Просто печатаем значение (и строку, и число)
-        std::cout << resValue << "\n";
         return 0;
 
     } catch (const std::exception& ex) {

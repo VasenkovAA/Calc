@@ -10,14 +10,62 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <unordered_map> 
+#include <unordered_map>
+
+// ======================== Глобальное состояние ========================
+
+struct CalcState {
+    std::unordered_map<std::string, double> vars;
+};
+
+static CalcState g_state;
+
+// ======================== Вспомогательные функции ========================
+
+std::string trim(const std::string& s) {
+    std::size_t start = 0;
+    while (start < s.size() &&
+           std::isspace(static_cast<unsigned char>(s[start]))) {
+        ++start;
+    }
+    std::size_t end = s.size();
+    while (end > start &&
+           std::isspace(static_cast<unsigned char>(s[end - 1]))) {
+        --end;
+    }
+    return s.substr(start, end - start);
+}
+
+std::string escapeJsonString(const std::string& in) {
+    std::string out;
+    out.reserve(in.size() + 8);
+    for (char c : in) {
+        switch (c) {
+            case '\"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n";  break;
+            case '\r': out += "\\r";  break;
+            case '\t': out += "\\t";  break;
+            default:   out += c;      break;
+        }
+    }
+    return out;
+}
+
+// ======================== Парсер выражений ========================
 
 class Parser {
 public:
-    explicit Parser(const std::string& input) : s(input), pos(0) {}
+    struct Result {
+        bool hasValue = false;
+        double value = 0.0;
+    };
 
-    double parse() {
-        double result = 0.0;
+    Parser(const std::string& input, CalcState& st)
+        : s(input), pos(0), state(st) {}
+
+    Result parse() {
+        Result res;
         bool haveStatement = false;
 
         while (true) {
@@ -29,15 +77,15 @@ public:
                 break;
             }
 
-            result = parseStatement();
+            StatementResult st = parseStatement();
+            res.hasValue = st.hasValue;
+            res.value = st.value;
             haveStatement = true;
 
             skipSpaces();
             if (peek() == ';') {
                 get();
                 continue;
-            } else if (pos < s.size()) {
-                throw std::runtime_error("Ожидался символ ';' или конец ввода");
             } else {
                 break;
             }
@@ -47,13 +95,19 @@ public:
         if (pos != s.size()) {
             throw std::runtime_error("Лишние символы в конце выражения");
         }
-        return result;
+
+        return res;
     }
 
 private:
+    struct StatementResult {
+        bool hasValue = false;
+        double value = 0.0;
+    };
+
     const std::string s;
     std::size_t pos;
-    std::unordered_map<std::string, double> vars;
+    CalcState& state;
 
     char peek() const {
         if (pos >= s.size()) return '\0';
@@ -71,7 +125,7 @@ private:
         }
     }
 
-    double parseStatement() {
+    StatementResult parseStatement() {
         skipSpaces();
         std::size_t savedPos = pos;
 
@@ -81,13 +135,14 @@ private:
             if (peek() == '=') {
                 get(); // '='
                 double value = parseExpression();
-                vars[name] = value;
-                return value;
+                state.vars[name] = value;
+                return StatementResult{false, 0.0};
             }
             pos = savedPos;
         }
 
-        return parseExpression();
+        double v = parseExpression();
+        return StatementResult{true, v};
     }
 
     double parseExpression() {
@@ -96,7 +151,7 @@ private:
             skipSpaces();
             char op = peek();
             if (op == '+' || op == '-') {
-                get();
+                get(); // op
                 double rhs = parseTerm();
                 if (op == '+') value += rhs;
                 else value -= rhs;
@@ -113,7 +168,7 @@ private:
             skipSpaces();
             char op = peek();
             if (op == '*' || op == '/') {
-                get();
+                get(); // op
                 double rhs = parseFactor();
                 if (op == '*') {
                     value *= rhs;
@@ -136,25 +191,25 @@ private:
 
         if (c == '+' || c == '-') {
             get();
-            double value = parseFactor();
-            return (c == '-') ? -value : value;
+            double v = parseFactor();
+            return (c == '-') ? -v : v;
         }
 
         if (c == '(') {
             get();
-            double value = parseExpression();
+            double v = parseExpression();
             skipSpaces();
             if (peek() != ')') {
                 throw std::runtime_error("Ожидалась закрывающая скобка ')'");
             }
             get();
-            return value;
+            return v;
         }
 
         if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
             std::string name = parseIdentifier();
-            auto it = vars.find(name);
-            if (it == vars.end()) {
+            auto it = state.vars.find(name);
+            if (it == state.vars.end()) {
                 throw std::runtime_error("Unknown variable '" + name + "'");
             }
             return it->second;
@@ -171,8 +226,7 @@ private:
         }
 
         std::string name;
-        while (std::isalnum(static_cast<unsigned char>(peek())) ||
-               peek() == '_') {
+        while (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_') {
             name.push_back(get());
         }
         return name;
@@ -206,35 +260,7 @@ private:
     }
 };
 
-std::string trim(const std::string& s) {
-    std::size_t start = 0;
-    while (start < s.size() &&
-           std::isspace(static_cast<unsigned char>(s[start]))) {
-        ++start;
-    }
-    std::size_t end = s.size();
-    while (end > start &&
-           std::isspace(static_cast<unsigned char>(s[end - 1]))) {
-        --end;
-    }
-    return s.substr(start, end - start);
-}
-
-std::string escapeJsonString(const std::string& in) {
-    std::string out;
-    out.reserve(in.size() + 8);
-    for (char c : in) {
-        switch (c) {
-            case '\"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n";  break;
-            case '\r': out += "\\r";  break;
-            case '\t': out += "\\t";  break;
-            default:   out += c;      break;
-        }
-    }
-    return out;
-}
+// ======================== Минимальный JSON-парсер ========================
 
 bool findJsonStringField(const std::string& body,
                          const std::string& key,
@@ -243,7 +269,7 @@ bool findJsonStringField(const std::string& body,
     std::string pattern = "\"" + key + "\"";
     std::size_t keyPos = body.find(pattern);
     if (keyPos == std::string::npos) {
-        return false;
+        return false; // поля нет
     }
 
     std::size_t colonPos = body.find(':', keyPos + pattern.size());
@@ -325,6 +351,8 @@ ParsedRequest parseRequestJson(const std::string& bodyRaw) {
     return req;
 }
 
+// ======================== Формирование HTTP-ответов ========================
+
 std::string buildHttpResponse(int statusCode, const std::string& body) {
     std::string statusText;
     switch (statusCode) {
@@ -350,35 +378,38 @@ std::string makeSuccessCmdResponse(const std::string& cmd) {
 }
 
 std::string makeSuccessExpResponse(double value) {
-    std::ostringstream oss;
-    oss.setf(std::ios::fixed);
-    oss.precision(10);
-    double rounded = std::round(value);
-    if (std::fabs(value - rounded) < 1e-9) {
-        oss.precision(0);
-        oss << "{ \"res\": " << rounded << " }";
-    } else {
-        std::ostringstream tmp;
-        tmp.setf(std::ios::fixed);
-        tmp.precision(10);
-        tmp << value;
-        std::string num = tmp.str();
-        auto pos = num.find('.');
-        if (pos != std::string::npos) {
-            while (!num.empty() && num.back() == '0') num.pop_back();
-            if (!num.empty() && num.back() == '.') num.pop_back();
-        }
-        oss << "{ \"res\": " << num << " }";
+    std::ostringstream tmp;
+    tmp.setf(std::ios::fixed);
+    tmp.precision(15);
+    tmp << value;
+    std::string num = tmp.str();
+
+    auto pos = num.find('.');
+    if (pos != std::string::npos) {
+        while (!num.empty() && num.back() == '0') num.pop_back();
+        if (!num.empty() && num.back() == '.') num.pop_back();
     }
+
+    if (num.empty()) {
+        num = "0";
+    }
+
+    std::ostringstream oss;
+    oss << "{ \"res\": " << num << " }";
     return oss.str();
+}
+
+std::string makeEmptyResponse() {
+    return "{}";
 }
 
 std::string makeErrorResponse(const std::string& msg) {
     std::ostringstream oss;
-    oss << "{ \"error\": \"" << escapeJsonString(msg) << "\" }";
+    oss << "{ \"err\": \"" << escapeJsonString(msg) << "\" }";
     return oss.str();
 }
 
+// ======================== HTTP Calculator Server ========================
 
 constexpr int PORT = 8080;
 constexpr int BACKLOG = 10;
@@ -469,19 +500,29 @@ int main() {
             statusCode = 400;
             jsonResponse = makeErrorResponse(parsed.error);
         } else if (parsed.type == RequestType::Cmd) {
-            jsonResponse = makeSuccessCmdResponse(parsed.cmd);
+            if (parsed.cmd == "clean") {
+                g_state.vars.clear();
+                jsonResponse = makeEmptyResponse();
+            } else {
+                jsonResponse = makeSuccessCmdResponse(parsed.cmd);
+            }
         } else if (parsed.type == RequestType::Exp) {
             try {
-                Parser p(parsed.expression);
-                double result = p.parse();
-                jsonResponse = makeSuccessExpResponse(result);
+                Parser p(parsed.expression, g_state);
+                Parser::Result r = p.parse();
+                if (r.hasValue) {
+                    jsonResponse = makeSuccessExpResponse(r.value);
+                } else {
+                    jsonResponse = makeEmptyResponse();
+                }
             } catch (const std::exception& ex) {
                 statusCode = 400;
                 jsonResponse = makeErrorResponse(ex.what());
             }
         } else {
             statusCode = 400;
-            jsonResponse = makeErrorResponse("Неизвестный тип запроса");
+            jsonResponse = makeErrorResponse(
+                "JSON должен содержать одно из полей: \"cmd\" или \"exp\"");
         }
 
         std::string response = buildHttpResponse(statusCode, jsonResponse);
