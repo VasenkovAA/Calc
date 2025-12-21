@@ -39,7 +39,7 @@ cmake --build build
 После этого в `build/` появятся бинарники:
 
 - `http_calc_server`
-- `calc` (CLI‑клиент)
+- `calc_cli` (CLI‑клиент)
 
 ---
 
