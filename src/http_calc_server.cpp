@@ -10,25 +10,50 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-
-// ---------------- Парсер арифметических выражений ----------------
+#include <unordered_map> 
 
 class Parser {
 public:
     explicit Parser(const std::string& input) : s(input), pos(0) {}
 
     double parse() {
-        double value = parseExpression();
+        double result = 0.0;
+        bool haveStatement = false;
+
+        while (true) {
+            skipSpaces();
+            if (pos >= s.size()) {
+                if (!haveStatement) {
+                    throw std::runtime_error("Пустое выражение");
+                }
+                break;
+            }
+
+            result = parseStatement();
+            haveStatement = true;
+
+            skipSpaces();
+            if (peek() == ';') {
+                get();
+                continue;
+            } else if (pos < s.size()) {
+                throw std::runtime_error("Ожидался символ ';' или конец ввода");
+            } else {
+                break;
+            }
+        }
+
         skipSpaces();
         if (pos != s.size()) {
             throw std::runtime_error("Лишние символы в конце выражения");
         }
-        return value;
+        return result;
     }
 
 private:
     const std::string s;
     std::size_t pos;
+    std::unordered_map<std::string, double> vars;
 
     char peek() const {
         if (pos >= s.size()) return '\0';
@@ -46,14 +71,32 @@ private:
         }
     }
 
-    // expression := term { ('+' | '-') term }
+    double parseStatement() {
+        skipSpaces();
+        std::size_t savedPos = pos;
+
+        if (std::isalpha(static_cast<unsigned char>(peek())) || peek() == '_') {
+            std::string name = parseIdentifier();
+            skipSpaces();
+            if (peek() == '=') {
+                get(); // '='
+                double value = parseExpression();
+                vars[name] = value;
+                return value;
+            }
+            pos = savedPos;
+        }
+
+        return parseExpression();
+    }
+
     double parseExpression() {
         double value = parseTerm();
         while (true) {
             skipSpaces();
             char op = peek();
             if (op == '+' || op == '-') {
-                get(); // consume op
+                get();
                 double rhs = parseTerm();
                 if (op == '+') value += rhs;
                 else value -= rhs;
@@ -64,14 +107,13 @@ private:
         return value;
     }
 
-    // term := factor { ('*' | '/') factor }
     double parseTerm() {
         double value = parseFactor();
         while (true) {
             skipSpaces();
             char op = peek();
             if (op == '*' || op == '/') {
-                get(); // consume op
+                get();
                 double rhs = parseFactor();
                 if (op == '*') {
                     value *= rhs;
@@ -88,42 +130,62 @@ private:
         return value;
     }
 
-    // factor := number | '(' expression ')' | ('+' | '-') factor
     double parseFactor() {
         skipSpaces();
         char c = peek();
 
-        // Унарный плюс/минус
         if (c == '+' || c == '-') {
-            get(); // consume sign
+            get();
             double value = parseFactor();
             return (c == '-') ? -value : value;
         }
 
         if (c == '(') {
-            get(); // consume '('
+            get();
             double value = parseExpression();
             skipSpaces();
             if (peek() != ')') {
                 throw std::runtime_error("Ожидалась закрывающая скобка ')'");
             }
-            get(); // consume ')'
+            get();
             return value;
         }
 
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+            std::string name = parseIdentifier();
+            auto it = vars.find(name);
+            if (it == vars.end()) {
+                throw std::runtime_error("Unknown variable '" + name + "'");
+            }
+            return it->second;
+        }
+
         return parseNumber();
+    }
+
+    std::string parseIdentifier() {
+        skipSpaces();
+        char c = peek();
+        if (!std::isalpha(static_cast<unsigned char>(c)) && c != '_') {
+            throw std::runtime_error("Ожидалось имя переменной");
+        }
+
+        std::string name;
+        while (std::isalnum(static_cast<unsigned char>(peek())) ||
+               peek() == '_') {
+            name.push_back(get());
+        }
+        return name;
     }
 
     double parseNumber() {
         skipSpaces();
         std::size_t start = pos;
 
-        // Цифры до точки
         while (std::isdigit(static_cast<unsigned char>(peek()))) {
             get();
         }
 
-        // Десятичная точка и цифры после неё
         if (peek() == '.') {
             get();
             while (std::isdigit(static_cast<unsigned char>(peek()))) {
@@ -143,11 +205,6 @@ private:
         }
     }
 };
-
-// ---------------- Минимальная обработка JSON ----------------
-
-// Очень простой парсер для объектов вида:
-// { "cmd": "..." } или { "exp": "..." }
 
 std::string trim(const std::string& s) {
     std::size_t start = 0;
@@ -179,7 +236,6 @@ std::string escapeJsonString(const std::string& in) {
     return out;
 }
 
-// Ищем строковое поле "key": "value" в JSON-е (очень упрощённо)
 bool findJsonStringField(const std::string& body,
                          const std::string& key,
                          std::string& value,
@@ -187,10 +243,9 @@ bool findJsonStringField(const std::string& body,
     std::string pattern = "\"" + key + "\"";
     std::size_t keyPos = body.find(pattern);
     if (keyPos == std::string::npos) {
-        return false; // поля нет
+        return false;
     }
 
-    // Ищем первую кавычку значения после имени ключа
     std::size_t colonPos = body.find(':', keyPos + pattern.size());
     if (colonPos == std::string::npos) {
         error = "Некорректный JSON: пропущен ':' после ключа \"" + key + "\"";
@@ -212,8 +267,6 @@ bool findJsonStringField(const std::string& body,
     return true;
 }
 
-// Разбираем JSON-запрос. Поддерживаем два варианта:
-// { "cmd": "..." } или { "exp": "..." }
 enum class RequestType {
     Unknown,
     Cmd,
@@ -272,8 +325,6 @@ ParsedRequest parseRequestJson(const std::string& bodyRaw) {
     return req;
 }
 
-// ---------------- Формирование HTTP-ответа ----------------
-
 std::string buildHttpResponse(int statusCode, const std::string& body) {
     std::string statusText;
     switch (statusCode) {
@@ -300,7 +351,6 @@ std::string makeSuccessCmdResponse(const std::string& cmd) {
 
 std::string makeSuccessExpResponse(double value) {
     std::ostringstream oss;
-    // Печатаем число без лишних нулей, если это целое
     oss.setf(std::ios::fixed);
     oss.precision(10);
     double rounded = std::round(value);
@@ -308,13 +358,11 @@ std::string makeSuccessExpResponse(double value) {
         oss.precision(0);
         oss << "{ \"res\": " << rounded << " }";
     } else {
-        // уберём хвостовые нули
         std::ostringstream tmp;
         tmp.setf(std::ios::fixed);
         tmp.precision(10);
         tmp << value;
         std::string num = tmp.str();
-        // обрезаем хвостовые нули и, при необходимости, точку
         auto pos = num.find('.');
         if (pos != std::string::npos) {
             while (!num.empty() && num.back() == '0') num.pop_back();
@@ -331,7 +379,6 @@ std::string makeErrorResponse(const std::string& msg) {
     return oss.str();
 }
 
-// ---------------- HTTP Calculator Server ----------------
 
 constexpr int PORT = 8080;
 constexpr int BACKLOG = 10;
@@ -354,7 +401,7 @@ int main() {
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY); // 0.0.0.0
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons(PORT);
 
     if (bind(server_fd,
@@ -389,12 +436,11 @@ int main() {
         char buffer[BUF_SIZE];
         ssize_t bytes_read;
 
-        // Читаем весь HTTP-запрос (упрощённо)
         while ((bytes_read = recv(client_fd, buffer,
                                   sizeof(buffer), 0)) > 0) {
             request.append(buffer, buffer + bytes_read);
             if (bytes_read < static_cast<ssize_t>(sizeof(buffer))) {
-                break; // эвристика: всё пришло
+                break;
             }
         }
 
@@ -404,7 +450,6 @@ int main() {
             continue;
         }
 
-        // Ищем начало тела запроса (после \r\n\r\n)
         std::size_t headerEnd = request.find("\r\n\r\n");
         if (headerEnd == std::string::npos) {
             std::string body = makeErrorResponse("Некорректный HTTP-запрос");
@@ -424,7 +469,6 @@ int main() {
             statusCode = 400;
             jsonResponse = makeErrorResponse(parsed.error);
         } else if (parsed.type == RequestType::Cmd) {
-            // echo: { "cmd": "echo" } -> { "res": "echo" }
             jsonResponse = makeSuccessCmdResponse(parsed.cmd);
         } else if (parsed.type == RequestType::Exp) {
             try {
